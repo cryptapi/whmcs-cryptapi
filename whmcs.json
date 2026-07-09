@@ -1,0 +1,35 @@
+{
+    "schema": "1.0",
+    "type": "whmcs-gateways",
+    "name": "cryptapi",
+    "license": "MIT",
+    "category": "payments",
+    "description": {
+        "name": "CryptAPI Cryptocurrency Payments",
+        "tagline": "Accept cryptocurrency payments on your WHMCS invoices, straight to your wallet.",
+        "long": "CryptAPI lets your customers pay WHMCS invoices with Bitcoin, Ethereum, stablecoins and many more cryptocurrencies — no sign-up required, just your receiving addresses. The payment happens directly on the invoice page: the customer picks a coin, gets a payment address and QR code for the exact invoice value, and signed callbacks automatically mark the invoice as paid once the payment confirms on the blockchain.",
+        "features": [
+            "In-page payment panel — coin selection, QR codes, live progress and payment history on the invoice",
+            "No sign-up needed — funds are forwarded directly to your own wallet addresses",
+            "Signed callbacks (RSA-SHA256) verified against CryptAPI's public key",
+            "Automatic FIAT-to-crypto conversion with scheduled re-quoting",
+            "Partial payment tracking and optional underpayment tolerance",
+            "No database migrations — activate, add your addresses and go"
+        ]
+    },
+    "logo": {
+        "filename": "logo.png"
+    },
+    "support": {
+        "homepage": "https://cryptapi.io/",
+        "learn_more": "https://cryptapi.io/ecommerce/",
+        "support_url": "https://cryptapi.io/contacts/",
+        "docs_url": "https://docs.cryptapi.io/"
+    },
+    "authors": [
+        {
+            "name": "CryptAPI",
+            "homepage": "https://cryptapi.io/"
+        }
+    ]
+}

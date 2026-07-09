@@ -1,0 +1,14 @@
+# AI/development context — internal working docs, never published
+/.ai/
+
+# Build artifacts
+/dist/
+
+# Composer (runtime uses the bundled autoloader; vendor is dev-only)
+/vendor/
+composer.lock
+
+# Editor / OS
+.idea/
+.vscode/
+.DS_Store

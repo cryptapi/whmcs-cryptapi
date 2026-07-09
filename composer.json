@@ -1,0 +1,24 @@
+{
+    "name": "cryptapi/whmcs-gateway",
+    "description": "Official CryptAPI cryptocurrency payment gateway for WHMCS.",
+    "type": "whmcs-gateway",
+    "license": "MIT",
+    "homepage": "https://cryptapi.io",
+    "require": {
+        "php": ">=7.4",
+        "ext-curl": "*",
+        "ext-json": "*",
+        "ext-openssl": "*"
+    },
+    "suggest": {
+        "ext-bcmath": "Exact 8-decimal crypto arithmetic (a float fallback is used without it)"
+    },
+    "autoload": {
+        "psr-4": {
+            "CryptApiGateway\\": "modules/gateways/cryptapi/src/"
+        }
+    },
+    "scripts": {
+        "test": "php tests/run.php"
+    }
+}

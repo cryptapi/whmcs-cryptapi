@@ -1,0 +1,104 @@
+<?php
+
+namespace CryptApiGateway\Services;
+
+use CryptApiGateway\Support\Money;
+
+/**
+ * Pure math over a payment session's uuid-keyed history — the WHMCS port of
+ * the official WooCommerce plugin's calc_order().
+ *
+ * History entries look like:
+ *
+ *     uuid => [
+ *         'timestamp'       => int,
+ *         'value_paid'      => '0.00123456',  // crypto, 8 decimals
+ *         'value_paid_fiat' => '12.34',
+ *         'pending'         => 0|1,           // 1 = seen, unconfirmed
+ *     ]
+ *
+ * "remaining" deducts confirmed transactions only (what still must confirm
+ * before the invoice can be credited); "remaining_pending" deducts pending
+ * ones too (what the customer still needs to SEND).
+ */
+class PaymentCalculator
+{
+    /**
+     * @param array<string,array<string,mixed>> $history
+     * @param string|float                      $cryptoTotal Target crypto amount
+     *                                          (already tolerance-adjusted when
+     *                                          used for settlement decisions).
+     * @param string|float                      $fiatTotal
+     * @return array{already_paid:string,already_paid_fiat:string,remaining:string,remaining_pending:string,remaining_fiat:string}
+     */
+    public function calc(array $history, $cryptoTotal, $fiatTotal)
+    {
+        $alreadyPaid = '0';
+        $alreadyPaidFiat = '0';
+        $remaining = Money::crypto($cryptoTotal);
+        $remainingPending = Money::crypto($cryptoTotal);
+        $remainingFiat = Money::crypto($fiatTotal);
+
+        foreach ($history as $item) {
+            $paid = isset($item['value_paid']) ? $item['value_paid'] : '0';
+            $paidFiat = isset($item['value_paid_fiat']) ? $item['value_paid_fiat'] : '0';
+
+            if ((int) (isset($item['pending']) ? $item['pending'] : 1) === 0) {
+                $remaining = Money::cryptoSub($remaining, $paid);
+            }
+
+            $remainingPending = Money::cryptoSub($remainingPending, $paid);
+            $remainingFiat = Money::cryptoSub($remainingFiat, $paidFiat);
+
+            $alreadyPaid = Money::cryptoAdd($alreadyPaid, $paid);
+            $alreadyPaidFiat = Money::cryptoAdd($alreadyPaidFiat, $paidFiat);
+        }
+
+        return [
+            'already_paid' => $alreadyPaid,
+            'already_paid_fiat' => $alreadyPaidFiat,
+            'remaining' => $remaining,
+            'remaining_pending' => $remainingPending,
+            'remaining_fiat' => $remainingFiat,
+        ];
+    }
+
+    /**
+     * The crypto target after applying the underpayment tolerance.
+     *
+     * @param string|float $cryptoTotal
+     * @param int          $tolerancePercent 0-10.
+     * @return string
+     */
+    public function toleranceAdjustedTotal($cryptoTotal, $tolerancePercent)
+    {
+        $tolerance = min(10, max(0, (int) $tolerancePercent));
+        if ($tolerance === 0) {
+            return Money::crypto($cryptoTotal);
+        }
+
+        $factor = (100 - $tolerance) / 100;
+        if (function_exists('bcmul')) {
+            return bcmul(Money::crypto($cryptoTotal), number_format($factor, 2, '.', ''), Money::CRYPTO_DECIMALS);
+        }
+        return Money::crypto((float) $cryptoTotal * $factor);
+    }
+
+    /**
+     * Whether any transaction in the history is still unconfirmed. While one
+     * is in flight the quote must not be re-priced (the customer is part-way
+     * through paying it).
+     *
+     * @param array<string,array<string,mixed>> $history
+     * @return bool
+     */
+    public function hasPendingTx(array $history)
+    {
+        foreach ($history as $item) {
+            if ((int) (isset($item['pending']) ? $item['pending'] : 0) === 1) {
+                return true;
+            }
+        }
+        return false;
+    }
+}
