@@ -427,7 +427,7 @@ function cryptapi_transaction_exists($transactionId, $gatewayModuleName)
     if ($transactionId === '' || !class_exists('\\WHMCS\\Database\\Capsule')) {
         return false;
     }
-e
+
     return \WHMCS\Database\Capsule::table('tblaccounts')
         ->where('transid', $transactionId)
         ->where('gateway', $gatewayModuleName)
