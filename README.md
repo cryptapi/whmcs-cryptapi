@@ -1,18 +1,18 @@
 [<img src="https://i.imgur.com/IfMAa7E.png" width="300"/>](https://cryptapi.io)
 
-# CryptAPI Payment Gateway for WHMCS
-Accept cryptocurrency payments on your WHMCS billing platform
+# CryptAPI – Crypto Payment Gateway for WHMCS
+Accept Bitcoin, Ethereum, USDT, USDC, Solana and other cryptocurrency payments in WHMCS. No sign-up: funds go straight to your wallet.
 
 ### Requirements:
 
 ```
 PHP >= 7.4 (with curl, json and openssl extensions; bcmath recommended)
-WHMCS >= 8.0
+WHMCS >= 8.0 (WHMCS 9 itself needs PHP >= 8.2)
 ```
 
 ### Description
 
-Accept payments in Bitcoin, Bitcoin Cash, Litecoin, Ethereum, USDT and many other cryptocurrencies and tokens directly to your crypto wallet, without any sign-ups or lengthy processes. All you need is to provide your crypto address.
+Accept payments in Bitcoin, Bitcoin Cash, Litecoin, Ethereum, USDT and many other cryptocurrencies and tokens directly to your crypto wallet, without any sign-ups or lengthy processes. All you need is to provide your crypto address and verify your domain once.
 
 #### Let your customers pay their invoices with crypto
 
@@ -27,12 +27,26 @@ The CryptAPI module extends WHMCS, allowing your customers to pay their invoices
 * (TRX) Tron
 * (BNB) Binance Coin
 * (USDT) USDT
+* (USDC) USDC
 * (SHIB) Shiba Inu
 * (DOGE) Dogecoin
 * (POL) Polygon
 * (SOL) Solana
 
 among many others, for a full list of the supported cryptocurrencies and tokens, check [this page](https://cryptapi.io/cryptocurrencies/).
+
+Stablecoins include USDT on TRC20 (Tron), ERC20, BEP20, Polygon, Solana, Base and TON, and USDC on ERC20, BEP20, Polygon, Solana, Base and Arbitrum.
+
+#### Features
+
+* Payment panel right on the invoice page, with live payment progress
+* QR codes with or without the amount
+* Handles partial payments and shows a payment history on the invoice page
+* Payment tolerance for small underpayments
+* Re-quotes the conversion rate on a schedule you choose
+* Customers can switch to a different cryptocurrency before they pay
+* Signed callbacks, checked against CryptAPI's public key
+* Light, dark and auto color schemes
 
 #### Value conversion
 
@@ -43,10 +57,10 @@ Invoices are charged in their own WHMCS currency; the module automatically conve
 #### Why choose CryptAPI?
 
 CryptAPI has no setup fees, no monthly fees, no hidden costs, and you don't even need to sign up!
-Simply set your crypto addresses and you're ready to go. As soon as your customers pay, we forward your earnings directly to your own wallet.
+Simply set your crypto addresses, verify your domain and you're ready to go. As soon as your customers pay, we forward your earnings directly to your own wallet.
 
 CryptAPI has a low 1% fee on the transactions processed. No hidden costs.
-For more info on our fees [click here](https://cryptapi.io/fees/)
+For more info on our fees [click here](https://cryptapi.io/fees/).
 
 ### Installation
 
@@ -65,6 +79,8 @@ For more info on our fees [click here](https://cryptapi.io/fees/)
 
 Extract the new release over the existing files, overwriting them. As always, ensure you backup your site just in case.
 
+From 1.1.0, the module settings show a domain verification notice until you tick **Domain Verified** and save. If you haven't verified your domain yet, see [Do I need to verify my domain?](#do-i-need-to-verify-my-domain)
+
 ### Configuration
 
 1. Log in to your WHMCS admin area
@@ -72,15 +88,22 @@ Extract the new release over the existing files, overwriting them. As always, en
 3. Activate the gateway
 4. Input your addresses next to the cryptocurrencies you wish to accept, and leave the others empty. This is where your funds will be sent to, so make sure the addresses are correct
 5. Click "Save Changes"
-6. All done!
+6. Verify your WHMCS domain at [cryptapi.io/verify_domain](https://cryptapi.io/verify_domain/), with a DNS TXT record or an HTTPS file. You only need to do this once, but customers can't pay with CryptAPI until you do. When you're done, tick **Domain Verified** in the module settings and save, to hide the notice.
+7. All done!
 
 ### Frequently Asked Questions
 
 #### Do I need an API key?
 
-No. You just need to insert your crypto address for the cryptocurrencies you wish to accept. Whenever a customer pays, the money will be automatically and instantly forwarded to your address.
+No. You just need to insert your crypto address for the cryptocurrencies you wish to accept and verify your domain once (see below). Whenever a customer pays, the money will be automatically and instantly forwarded to your address.
 
 If you prefer an API-key based setup with dashboard-managed addresses and a hosted checkout page, use the [BlockBee module for WHMCS](https://github.com/blockbee-io/whmcs-blockbee) instead.
+
+#### Do I need to verify my domain?
+
+Yes. CryptAPI only creates payment addresses for verified domains, so customers can't pay until you verify the domain of your WHMCS System URL. You only need to do it once, at [cryptapi.io/verify_domain](https://cryptapi.io/verify_domain/), with a DNS TXT record or an HTTPS file. You don't need an account.
+
+A DNS record also covers your subdomains. An HTTPS file covers only the exact host, so `billing.example.com` and `example.com` count as two domains. Payment addresses you already created keep working. Our [step-by-step guide](https://docs.cryptapi.io/kb/developers/how-to-verify-your-callback-domain) shows how.
 
 #### How long do payments take before they're confirmed?
 
@@ -120,7 +143,13 @@ php tests/run.php         # dependency-free test suite (no WHMCS needed)
 ./build/make-release.sh   # builds dist/whmcs-cryptapi-vX.Y.Z.zip
 ```
 
+CI lints the module and runs the test suite on PHP 7.4, 8.2, 8.3 and 8.4.
+
 ### Changelog
 
+#### 1.1.0
+* Domain verification notice
+* Setting to hide the notice
+
 #### 1.0.0
-* Initial release.
+* Initial release

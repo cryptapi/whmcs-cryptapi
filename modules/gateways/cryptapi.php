@@ -71,6 +71,12 @@ function cryptapi_config()
             'Type' => 'System',
             'Value' => 'CryptAPI Cryptocurrency',
         ],
+        'domainVerified' => [
+            'FriendlyName' => 'Domain Verified',
+            'Type' => 'yesno',
+            'Description' => 'Tick once you have verified your domain with CryptAPI.'
+                . ' This only hides the verification notice.',
+        ],
         'tolerance' => [
             'FriendlyName' => 'Payment Tolerance (%)',
             'Type' => 'text',
@@ -126,7 +132,63 @@ function cryptapi_config()
         ],
     ];
 
+    $notice = cryptapi_admin_domain_notice();
+    if ($notice !== '') {
+        $fields['UsageNotes'] = [
+            'Type' => 'System',
+            'Value' => $notice,
+        ];
+    }
+
     return $fields + cryptapi_admin_coin_fields();
+}
+
+/**
+ * The domain verification notice shown at the top of the settings page.
+ *
+ * CryptAPI only creates payment addresses for callbacks on a verified
+ * domain, and the callbacks go to the WHMCS System URL. Ported from the
+ * official WooCommerce plugin's notice. WHMCS gateway settings have no room
+ * for that plugin's one-click "hide this notice" button, so the notice stays
+ * until the admin ticks "Domain Verified" and saves.
+ *
+ * WHMCS also loads this config outside the admin area (getGatewayVariables()
+ * in pay.php, status.php and the callback), so the notice is only built for
+ * admin pages and never runs during a payment.
+ *
+ * @return string HTML, or '' outside the admin area or once the admin has
+ *                ticked "Domain Verified".
+ */
+function cryptapi_admin_domain_notice()
+{
+    if (!defined('ADMINAREA')) {
+        return '';
+    }
+
+    $verified = (new \CryptApiGateway\Services\GatewaySettingCache('cryptapi'))->get('domainVerified');
+    if (in_array(strtolower(trim((string) $verified)), ['1', 'on', 'yes', 'true'], true)) {
+        return '';
+    }
+
+    $systemUrl = class_exists('\\WHMCS\\Config\\Setting')
+        ? trim((string) \WHMCS\Config\Setting::getValue('SystemURL'))
+        : '';
+    $domain = (string) parse_url($systemUrl, PHP_URL_HOST);
+    if ($domain === '') {
+        $domain = $systemUrl;
+    }
+    $domainHtml = $domain !== '' ? '<code>' . cryptapi_ui_e($domain) . '</code>' : 'your domain';
+
+    return '<strong>Verify your domain so customers can pay</strong><br />'
+        . 'CryptAPI only creates payment addresses for verified domains. Until you verify ' . $domainHtml
+        . ', customers can\'t pay with CryptAPI. You only need to do this once, with a DNS TXT record or an'
+        . ' HTTPS file. Payment addresses you already created keep working.<br /><br />'
+        . '<a class="btn btn-primary btn-sm" href="https://cryptapi.io/verify_domain/" target="_blank"'
+        . ' rel="noopener">Verify your domain</a> '
+        . '<a class="btn btn-default btn-sm"'
+        . ' href="https://docs.cryptapi.io/kb/developers/how-to-verify-your-callback-domain" target="_blank"'
+        . ' rel="noopener">Step-by-step guide</a><br /><br />'
+        . 'When you\'re done, tick <strong>Domain Verified</strong> below and save to hide this notice.';
 }
 
 /**
