@@ -40,6 +40,7 @@ use CryptApiGateway\Services\GatewaySettingCache;
 use CryptApiGateway\Services\InvoiceService;
 use CryptApiGateway\Services\PaymentCalculator;
 use CryptApiGateway\Services\PaymentRepository;
+use CryptApiGateway\Services\PaymentSessionService;
 use CryptApiGateway\Services\PublicKeyProvider;
 use CryptApiGateway\Support\Money;
 use CryptApiGateway\Support\Url;
@@ -230,8 +231,34 @@ if ($isNewTx) {
     logTransaction($gatewayModuleName, $callback->all(), 'Transaction Confirmed');
 }
 
-// --- 5. Credit the invoice once the confirmed total covers the quote ------- //
+// --- 5. Never settle against a total that is not positive ------------------ //
+// Quotes are checked when they are made, so this only fires if a bad value got
+// in some other way. With a total of 0, "remaining" starts at 0 and even a
+// pending payment would credit the invoice. Price the invoice once more; if that
+// fails, keep the payment in the history and have CryptAPI send a confirmed
+// callback again later.
 $calculator = new PaymentCalculator();
+
+if (!Money::isPositive((string) $session->crypto_total)) {
+    try {
+        (new PaymentSessionService($client, $config, $payments, $logger))->refreshQuote($session, $calculator);
+        $session = $payments->findByInvoiceAndNonce($invoiceId, $callback->nonce());
+    } catch (\Throwable $e) {
+        $logger->error('Quote unavailable', $e->getMessage(), ['invoice_id' => $invoiceId]);
+    }
+
+    if ($session === null || !Money::isPositive((string) $session->crypto_total)) {
+        logTransaction($gatewayModuleName, $callback->all(), 'Invalid Quote - Not Credited');
+
+        if ($callback->isConfirmed()) {
+            cryptapi_callback_fail(503, 'Quote unavailable');
+        }
+
+        cryptapi_callback_ok();
+    }
+}
+
+// --- 6. Credit the invoice once the confirmed total covers the quote ------- //
 $target = $calculator->toleranceAdjustedTotal((string) $session->crypto_total, (int) $session->tolerance);
 $calc = $calculator->calc($history, $target, (string) $session->fiat_total);
 
@@ -292,7 +319,7 @@ if (Money::compare($calc['remaining'], '0') <= 0) {
     cryptapi_callback_ok();
 }
 
-// --- 6. Partial payment: refresh the with-value QR for the new remainder --- //
+// --- 7. Partial payment: refresh the with-value QR for the new remainder --- //
 $remainingPending = $calc['remaining_pending'];
 $minTx = Money::crypto((string) $session->min_tx);
 if (Money::compare($remainingPending, '0') > 0) {

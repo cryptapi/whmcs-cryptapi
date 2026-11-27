@@ -56,6 +56,25 @@ class Money
     }
 
     /**
+     * Whether an amount is a positive number at crypto precision. A quote that
+     * is not (crypto() turns "0", "" or garbage into 0.00000000) must never be
+     * stored or settled against: with a total of 0, any payment covers it.
+     *
+     * @param mixed $value
+     * @return bool
+     */
+    public static function isPositive($value)
+    {
+        $string = self::toPlainString($value);
+
+        if (function_exists('bccomp')) {
+            return bccomp($string, '0', self::CRYPTO_DECIMALS) > 0;
+        }
+
+        return round((float) $string, self::CRYPTO_DECIMALS) > 0;
+    }
+
+    /**
      * Number of decimal places used for crypto amounts throughout the module
      * (matches the official plugins' 8-significant-decimal handling).
      */

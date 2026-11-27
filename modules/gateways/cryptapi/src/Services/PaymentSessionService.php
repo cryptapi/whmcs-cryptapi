@@ -4,6 +4,7 @@ namespace CryptApiGateway\Services;
 
 use CryptApiGateway\Api\CryptApiClient;
 use CryptApiGateway\Config\Config;
+use CryptApiGateway\Exception\ApiException;
 use CryptApiGateway\Exception\BelowMinimumException;
 use CryptApiGateway\Logger\Logger;
 use CryptApiGateway\Support\Money;
@@ -67,6 +68,13 @@ class PaymentSessionService
 
         $conversion = $this->client->convert($currency, $coin, $fiatTotal);
         $cryptoTotal = Money::crypto($conversion['value_coin']);
+
+        // convert() throws when the call fails, but a "success" reply can still
+        // carry "0" or a value that is not a number. Never make a session
+        // without a price.
+        if (!Money::isPositive($cryptoTotal)) {
+            throw new ApiException('CryptAPI /convert/ returned no usable amount.', ['value_coin' => $conversion['value_coin']]);
+        }
 
         if (Money::compare($cryptoTotal, $minTx) < 0) {
             throw new BelowMinimumException(
@@ -135,6 +143,12 @@ class PaymentSessionService
             (string) $session->fiat_total
         );
         $cryptoTotal = Money::crypto($conversion['value_coin']);
+
+        // Keep the old quote rather than store one that is not positive; the
+        // caller catches this and tries again at the next interval.
+        if (!Money::isPositive($cryptoTotal)) {
+            throw new ApiException('CryptAPI /convert/ returned no usable amount.', ['value_coin' => $conversion['value_coin']]);
+        }
 
         // The QR code should request what is still outstanding at the new
         // rate (per-tx crypto already received stays deducted).

@@ -147,6 +147,9 @@ CI lints the module and runs the test suite on PHP 7.4, 8.2, 8.3 and 8.4.
 
 ### Changelog
 
+#### 1.1.1
+* Bugfixes
+
 #### 1.1.0
 * Domain verification notice
 * Setting to hide the notice

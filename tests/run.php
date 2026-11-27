@@ -174,6 +174,72 @@ check('cryptoSub exact', Money::cryptoSub('1.00000000', '0.00000001') === '0.999
 check('crypto handles scientific notation', Money::compare(Money::crypto('1.0E-7'), '0.0000001') === 0);
 check('crypto rejects garbage as zero', Money::crypto('abc') === '0.00000000');
 
+echo "\n== Money::isPositive (no quote of 0 is ever trusted) ==\n";
+check('real quote is positive', Money::isPositive('0.00123456') === true);
+check('scientific notation above 1 satoshi is positive', Money::isPositive('1.0E-7') === true);
+check('"0" is not positive', Money::isPositive('0') === false);
+check('0.00000000 is not positive', Money::isPositive('0.00000000') === false);
+check('empty string is not positive', Money::isPositive('') === false);
+check('null is not positive', Money::isPositive(null) === false);
+check('garbage is not positive', Money::isPositive('abc') === false);
+check('negative is not positive', Money::isPositive('-0.5') === false);
+check('below crypto precision is not positive', Money::isPositive('1.2e-9') === false);
+
+echo "\n== PaymentSessionService (refuses a quote that is not positive) ==\n";
+// A stand-in client: /convert/ answers "success" with whatever value_coin the
+// test sets, as a misbehaving API could.
+$fakeClient = new class extends \CryptApiGateway\Api\CryptApiClient {
+    public $valueCoin = '0';
+    public $addresses = 0;
+    public function __construct() {}
+    public function getCoinInfo($coin) { return ['minimum_transaction_coin' => '0']; }
+    public function convert($fromFiat, $toCoin, $value) { return ['value_coin' => $this->valueCoin, 'exchange_rate' => '']; }
+    public function createAddress($coin, $callbackUrl, $ownAddress) { $this->addresses++; return 'bc1qaddr'; }
+    public function getQrCode($coin, $address, $value = '', $size = 300) { return ['qr_code' => 'QR', 'payment_uri' => 'bitcoin:x']; }
+};
+$fakeRepo = new class extends \CryptApiGateway\Services\PaymentRepository {
+    public $created = [];
+    public $quotes = [];
+    public function create($invoiceId, array $data) { $this->created[] = $data; return 1; }
+    public function updateQuote($id, $cryptoTotal, $qrCodeValue) { $this->quotes[] = (string) $cryptoTotal; }
+};
+$service = new \CryptApiGateway\Services\PaymentSessionService(
+    $fakeClient,
+    new Config([]),
+    $fakeRepo,
+    new \CryptApiGateway\Logger\Logger('cryptapi')
+);
+$session = (object) ['id' => 7, 'invoiceid' => 42, 'history' => '[]', 'currency' => 'usd', 'coin' => 'btc',
+    'fiat_total' => '100.00', 'crypto_total' => '0.00123456', 'address_in' => 'bc1qaddr', 'min_tx' => '0.00008000'];
+
+foreach (['0', '', 'abc'] as $bad) {
+    $fakeClient->valueCoin = $bad;
+    $threw = false;
+    try {
+        $service->createForInvoice(42, 'btc', 'bc1qmerchant', '100.00', 'usd', 'https://shop.example.com/cb.php');
+    } catch (\CryptApiGateway\Exception\ApiException $e) {
+        $threw = true;
+    }
+    check('checkout refuses value_coin ' . var_export($bad, true) . ' and makes no address or session',
+        $threw && $fakeClient->addresses === 0 && $fakeRepo->created === []);
+
+    $threw = false;
+    try {
+        $service->refreshQuote($session, new PaymentCalculator());
+    } catch (\CryptApiGateway\Exception\ApiException $e) {
+        $threw = true;
+    }
+    check('refresh refuses value_coin ' . var_export($bad, true) . ' and keeps the old quote',
+        $threw && $fakeRepo->quotes === []);
+}
+
+$fakeClient->valueCoin = '0.00123456';
+$service->createForInvoice(42, 'btc', 'bc1qmerchant', '100.00', 'usd', 'https://shop.example.com/cb.php');
+check('checkout stores a real quote', count($fakeRepo->created) === 1 && $fakeRepo->created[0]['crypto_total'] === '0.00123456');
+$fakeClient->valueCoin = '0.00130000';
+$service->refreshQuote($session, new PaymentCalculator());
+check('refresh stores a real quote', $fakeRepo->quotes === ['0.00130000']);
+
 echo "\n---------------------------------------\n";
 echo "PASS: $pass   FAIL: $fail\n";
 exit($fail === 0 ? 0 : 1);

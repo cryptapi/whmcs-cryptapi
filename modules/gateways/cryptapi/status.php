@@ -108,8 +108,13 @@ try {
     ) {
         $calcBefore = $calculator->calc($history, (string) $session->crypto_total, (string) $session->fiat_total);
 
-        if (!$calculator->hasPendingTx($history)
-            && Money::compare($calcBefore['remaining_pending'], '0') > 0
+        // A total that is not positive is always priced again, even with a
+        // payment in flight: there is no quote to protect, and the callback
+        // will not credit the invoice until it is repaired.
+        $invalidTotal = !Money::isPositive((string) $session->crypto_total);
+
+        if ($invalidTotal || (!$calculator->hasPendingTx($history)
+            && Money::compare($calcBefore['remaining_pending'], '0') > 0)
         ) {
             try {
                 $client = new CryptApiClient(
