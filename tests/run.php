@@ -128,6 +128,55 @@ check('empty address disables the coin', !isset($enabled['ltc']));
 check('absent field disables the coin', !isset($enabled['doge']));
 check('configured-but-unsupported coin ignored', count($enabled) === 2);
 
+echo "\n== CoinRegistry::supportedCoins (1-hour cache, 5-minute wait after a failure) ==\n";
+// A stand-in client that returns a coin list or fails, and counts its calls.
+$coinClient = new class extends \CryptApiGateway\Api\CryptApiClient {
+    public $up = true;
+    public $calls = 0;
+    public function __construct() {}
+    public function getSupportedCoins()
+    {
+        $this->calls++;
+        if (!$this->up) {
+            throw new \CryptApiGateway\Exception\ApiException('down');
+        }
+        return ['btc' => ['name' => 'Bitcoin', 'logo' => 'l1'], 'xmr' => ['name' => 'Monero', 'logo' => 'l2']];
+    }
+};
+$memCache = new class extends \CryptApiGateway\Services\GatewaySettingCache {
+    public $store = [];
+    public function __construct() {}
+    public function get($setting) { return isset($this->store[$setting]) ? $this->store[$setting] : null; }
+    public function set($setting, $value) { $this->store[$setting] = $value; }
+};
+$registry = new CoinRegistry($coinClient, $memCache);
+// Moves the cached entry back in time, as if $seconds had passed.
+$age = function ($seconds) use ($memCache) {
+    $data = json_decode($memCache->store[CoinRegistry::SETTING], true);
+    $data['ts'] -= $seconds;
+    $memCache->store[CoinRegistry::SETTING] = json_encode($data);
+};
+$tickers = function () use ($registry) { return array_keys($registry->supportedCoins()); };
+
+$coinClient->up = false;
+check('failure with no cache returns no coins', $tickers() === [] && $coinClient->calls === 1);
+check('no new try within 5 minutes of a failure', $tickers() === [] && $coinClient->calls === 1);
+$age(CoinRegistry::RETRY_DELAY + 1);
+check('a new try after 5 minutes', $tickers() === [] && $coinClient->calls === 2);
+
+$coinClient->up = true;
+$age(CoinRegistry::RETRY_DELAY + 1);
+check('list served once the API is back, without Monero', $tickers() === ['btc'] && $coinClient->calls === 3);
+$age(CoinRegistry::TTL - 60);
+check('list kept for an hour', $tickers() === ['btc'] && $coinClient->calls === 3);
+
+$coinClient->up = false;
+$age(120);
+check('failure after an hour serves the old list', $tickers() === ['btc'] && $coinClient->calls === 4);
+check('no new try within 5 minutes, old list still served', $tickers() === ['btc'] && $coinClient->calls === 4);
+$age(CoinRegistry::RETRY_DELAY + 1);
+check('a new try after 5 minutes, old list still served', $tickers() === ['btc'] && $coinClient->calls === 5);
+
 echo "\n== Coins (display symbol) ==\n";
 check('base coin uppercased', Coins::displaySymbol('btc') === 'BTC');
 check('token keeps only the symbol', Coins::displaySymbol('trc20_usdt') === 'USDT');

@@ -194,10 +194,10 @@ function cryptapi_admin_domain_notice()
 /**
  * One address field per supported coin, sorted by display name.
  *
- * The list is served from the 1-hour database cache (stale on API failure);
- * when neither the cache nor the API can provide it, no coin fields are
- * rendered — WHMCS leaves the unrendered fields' saved values untouched, so
- * a temporary outage never wipes configured addresses.
+ * The list is served from the 1-hour database cache. On API failure the old
+ * list is kept and tried again after 5 minutes; when there is no old list, no
+ * coin fields are rendered — WHMCS leaves the unrendered fields' saved values
+ * untouched, so a temporary outage never wipes configured addresses.
  *
  * @return array<string,array<string,mixed>>
  */

@@ -10,14 +10,15 @@ use CryptApiGateway\Config\Config;
  * installation has enabled.
  *
  * The supported list is cached for an hour in tblpaymentgateways (via
- * GatewaySettingCache); on API failure a stale cache is served rather than
- * failing the page (same policy as the official WooCommerce plugin). Monero
- * is filtered out, mirroring the official plugin.
+ * GatewaySettingCache). On API failure the old list, or none, is served
+ * rather than failing the page, and kept for 5 minutes before the next try.
+ * Monero is filtered out, mirroring the official plugin.
  */
 class CoinRegistry
 {
     const SETTING = 'coinsCache';
     const TTL = 3600;
+    const RETRY_DELAY = 300;
 
     /** @var CryptApiClient */
     private $client;
@@ -51,14 +52,15 @@ class CoinRegistry
 
         try {
             $coins = $this->client->getSupportedCoins();
-            $this->writeCache($coins);
+            $this->writeCache($coins, time());
             return $this->withoutMonero($coins);
         } catch (\Throwable $e) {
-            // Serve a stale list rather than breaking the payment page.
-            if ($cached !== null) {
-                return $this->withoutMonero($cached['coins']);
-            }
-            return [];
+            // Serve the old list, or none, rather than break the page. Keep it
+            // for 5 minutes: while the API is down each try can hold a page for
+            // 20 seconds or more, so don't try again on every page load.
+            $coins = $cached !== null ? $cached['coins'] : [];
+            $this->writeCache($coins, time() - self::TTL + self::RETRY_DELAY);
+            return $this->withoutMonero($coins);
         }
     }
 
@@ -118,8 +120,9 @@ class CoinRegistry
             return null;
         }
 
+        // An empty list is a valid entry too: it means the last lookup failed.
         $data = json_decode($raw, true);
-        if (!is_array($data) || empty($data['coins']) || !is_array($data['coins']) || empty($data['ts'])) {
+        if (!is_array($data) || !isset($data['coins']) || !is_array($data['coins']) || empty($data['ts'])) {
             return null;
         }
 
@@ -131,14 +134,15 @@ class CoinRegistry
 
     /**
      * @param array<string,array{name:string,logo:string}> $coins
+     * @param int                                          $ts    When the entry counts as written.
      * @return void
      */
-    private function writeCache(array $coins)
+    private function writeCache(array $coins, $ts)
     {
         if ($this->cache === null) {
             return;
         }
-        $this->cache->set(self::SETTING, json_encode(['coins' => $coins, 'ts' => time()]));
+        $this->cache->set(self::SETTING, json_encode(['coins' => $coins, 'ts' => $ts]));
     }
 
     /**
