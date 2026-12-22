@@ -214,6 +214,9 @@ if ($isNewTx) {
         'value_paid' => Money::crypto($callback->valueCoin()),
         'value_paid_fiat' => Money::format($callback->valueFiat((string) $session->currency)),
         'pending' => $callback->pending(),
+        // The WHMCS transaction id the callback records; the status page uses
+        // it when it settles the invoice.
+        'txid_in' => $callback->transactionId(),
     ];
 } else {
     $history[$uuid]['pending'] = $callback->pending();
@@ -260,7 +263,9 @@ if (!Money::isPositive((string) $session->crypto_total)) {
 
 // --- 6. Credit the invoice once the confirmed total covers the quote ------- //
 $target = $calculator->toleranceAdjustedTotal((string) $session->crypto_total, (int) $session->tolerance);
-$calc = $calculator->calc($history, $target, (string) $session->fiat_total);
+// Only payments that came within the time limit count.
+$timeLimit = $config->paymentTimeLimit();
+$calc = $calculator->calc($calculator->paymentsInTime($history, $timeLimit), $target, (string) $session->fiat_total);
 
 if (Money::compare($calc['remaining'], '0') <= 0) {
     $transactionId = $callback->transactionId();
@@ -316,6 +321,12 @@ if (Money::compare($calc['remaining'], '0') <= 0) {
         'amount' => $amount,
     ]);
 
+    cryptapi_callback_ok();
+}
+
+// Out of time and not fully paid: the store owner decides.
+if ($calculator->timeLimitPassed($history, $timeLimit) && Money::compare($calc['remaining_pending'], '0') > 0) {
+    logTransaction($gatewayModuleName, $callback->all(), 'Time Limit Passed - Review');
     cryptapi_callback_ok();
 }
 

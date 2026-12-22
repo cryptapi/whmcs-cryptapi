@@ -13,6 +13,9 @@ use CryptApiGateway\Exception\ApiException;
  */
 class HttpClient
 {
+    /** Module version, sent in the User-Agent. Keep equal to the VERSION file (tests check it). */
+    const VERSION = '2.0.0';
+
     /** @var int Total request timeout in seconds. */
     private $timeout;
 
@@ -37,7 +40,7 @@ class HttpClient
         $this->connectTimeout = isset($options['connect_timeout']) ? (int) $options['connect_timeout'] : 15;
         $this->maxRetries = isset($options['max_retries']) ? (int) $options['max_retries'] : 2;
         $this->retryBaseDelayMs = isset($options['retry_base_delay_ms']) ? (int) $options['retry_base_delay_ms'] : 300;
-        $this->userAgent = isset($options['user_agent']) ? (string) $options['user_agent'] : 'whmcs-cryptapi/1.0';
+        $this->userAgent = isset($options['user_agent']) ? (string) $options['user_agent'] : 'whmcs-cryptapi/' . self::VERSION;
     }
 
     /**

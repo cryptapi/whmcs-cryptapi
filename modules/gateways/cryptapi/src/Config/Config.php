@@ -74,6 +74,18 @@ class Config
     }
 
     /**
+     * Seconds the customer has to finish paying, counted from their first
+     * payment. 0 means no limit; an hour until the setting is saved.
+     *
+     * @return int
+     */
+    public function paymentTimeLimit()
+    {
+        $value = $this->get('paymentTimeLimit', '3600');
+        return is_numeric($value) ? max(0, (int) $value) : 3600;
+    }
+
+    /**
      * Payment panel colour scheme: "light", "dark" or "auto".
      *
      * @return string

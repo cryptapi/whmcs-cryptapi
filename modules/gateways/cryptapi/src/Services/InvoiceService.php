@@ -68,14 +68,23 @@ class InvoiceService
             ->where('id', $currencyId)
             ->first();
 
+        // Plain text, for callers to escape. The symbols may be stored as HTML
+        // entities, like "&euro;".
+        $code = $currency !== null ? (string) $currency->code : '';
+        $prefix = $currency !== null ? html_entity_decode((string) $currency->prefix, ENT_QUOTES, 'UTF-8') : '';
+        $suffix = $currency !== null ? html_entity_decode((string) $currency->suffix, ENT_QUOTES, 'UTF-8') : '';
+        if (trim($prefix . $suffix) === '' && $code !== '') {
+            $suffix = ' ' . strtoupper($code);
+        }
+
         return [
             'exists' => true,
             'status' => (string) $invoice->status,
             'total' => number_format((float) $invoice->total, 2, '.', ''),
             'amount_due' => number_format(max(0, $amountDue), 2, '.', ''),
-            'currency' => $currency !== null ? strtolower((string) $currency->code) : '',
-            'currency_prefix' => $currency !== null ? (string) $currency->prefix : '',
-            'currency_suffix' => $currency !== null ? (string) $currency->suffix : '',
+            'currency' => strtolower($code),
+            'currency_prefix' => $prefix,
+            'currency_suffix' => $suffix,
             'userid' => (int) $invoice->userid,
         ];
     }

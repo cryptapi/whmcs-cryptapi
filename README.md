@@ -115,7 +115,11 @@ CryptAPI notifies your WHMCS installation through a cryptographically signed cal
 
 #### What happens if a customer underpays or pays in several transactions?
 
-Partial payments are tracked per transaction and shown to the customer on the invoice page, together with the remaining amount still owed. The invoice is only marked paid once the full converted value is confirmed. You can optionally allow a small underpayment tolerance (0–10%) in the module settings to absorb exchange withdrawal fees.
+Partial payments are tracked per transaction and shown to the customer on the invoice page, together with the remaining amount still owed. The invoice is only marked paid once the full converted value is confirmed.
+
+By default, customers have 1 hour from their first payment to pay the rest. After that the price stops updating and later payments are not credited: the invoice stays unpaid for you to review. You can change this under **Time to Finish Paying** in the module settings. With no limit, customers can wait for a better rate before paying the rest, at your own risk.
+
+You can optionally allow a small underpayment tolerance (0–10%) in the module settings to absorb exchange withdrawal fees.
 
 #### Is there a minimum for a payment?
 
@@ -146,6 +150,15 @@ php tests/run.php         # dependency-free test suite (no WHMCS needed)
 CI lints the module and runs the test suite on PHP 7.4, 8.2, 8.3 and 8.4.
 
 ### Changelog
+
+#### 2.0.0
+* Redesigned payment page
+* QR codes now appear automatically
+* Improved payment status and transaction history updates
+* Fiat amounts now use your WHMCS currency format
+* A cancelled invoice now tells the customer not to pay
+* Setting to limit the time to finish paying (1 hour by default)
+* Bugfixes
 
 #### 1.1.2
 * Bugfixes

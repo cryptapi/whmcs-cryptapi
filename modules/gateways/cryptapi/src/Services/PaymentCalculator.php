@@ -79,9 +79,65 @@ class PaymentCalculator
 
         $factor = (100 - $tolerance) / 100;
         if (function_exists('bcmul')) {
-            return bcmul(Money::crypto($cryptoTotal), number_format($factor, 2, '.', ''), Money::CRYPTO_DECIMALS);
+            // Rounded up: rounding down could turn a tiny total into 0, which
+            // any payment, even one still pending, would cover.
+            $exact = bcmul(Money::crypto($cryptoTotal), number_format($factor, 2, '.', ''), 10);
+            $due = bcadd($exact, '0', Money::CRYPTO_DECIMALS);
+            if (bccomp($due, $exact, 10) < 0) {
+                $due = bcadd($due, '0.00000001', Money::CRYPTO_DECIMALS);
+            }
+            return $due;
         }
         return Money::crypto((float) $cryptoTotal * $factor);
+    }
+
+    /**
+     * Whether the time to finish paying has run out. It counts from the first
+     * payment: an invoice nobody started paying has no limit.
+     *
+     * @param array<string,array<string,mixed>> $history
+     * @param int                               $limit Seconds, 0 for no limit.
+     * @return bool
+     */
+    public function timeLimitPassed(array $history, $limit)
+    {
+        $deadline = $this->deadline($history, $limit);
+
+        return $deadline !== null && time() > $deadline;
+    }
+
+    /**
+     * The payments that count towards the invoice: those first seen within the
+     * time limit, even if they confirm later. Without this, a customer could pay
+     * a part, wait for a better rate and pay less than the invoice's value.
+     *
+     * @param array<string,array<string,mixed>> $history
+     * @param int                               $limit Seconds, 0 for no limit.
+     * @return array<string,array<string,mixed>>
+     */
+    public function paymentsInTime(array $history, $limit)
+    {
+        $deadline = $this->deadline($history, $limit);
+
+        if ($deadline === null) {
+            return $history;
+        }
+
+        return array_filter($history, function ($item) use ($deadline) {
+            return isset($item['timestamp']) && (int) $item['timestamp'] <= $deadline;
+        });
+    }
+
+    /**
+     * @param array<string,array<string,mixed>> $history
+     * @param int                               $limit
+     * @return int|null
+     */
+    private function deadline(array $history, $limit)
+    {
+        $times = array_filter(array_map('intval', array_column($history, 'timestamp')));
+
+        return (int) $limit > 0 && !empty($times) ? min($times) + (int) $limit : null;
     }
 
     /**

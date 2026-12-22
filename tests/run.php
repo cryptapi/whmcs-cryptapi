@@ -103,6 +103,9 @@ check('FIAT value read from value_coin_convert', $cb->valueFiat('usd') === '25.0
 check('FIAT value handles escaped JSON', AddressCallback::fromArray([
     'value_coin_convert' => '{\"EUR\": \"10.50\"}',
 ])->valueFiat('eur') === '10.50');
+check('FIAT value handles JSON with HTML entities (WHMCS input escaping)', AddressCallback::fromArray([
+    'value_coin_convert' => htmlspecialchars('{"AED":"36.74","USD":"10.01"}', ENT_QUOTES),
+])->valueFiat('usd') === '10.01');
 check('FIAT value missing currency -> 0', $cb->valueFiat('eur') === '0');
 check('transactionId prefers txid, falls back to uuid', $cb->transactionId() === '0xdead'
     && AddressCallback::fromArray(['uuid' => 'U2'])->transactionId() === 'U2');
@@ -203,6 +206,23 @@ check('hasPendingTx false when all confirmed', $calc->hasPendingTx([
     'u' => ['pending' => 0, 'value_paid' => '1', 'value_paid_fiat' => '1'],
 ]) === false);
 
+// Time to finish paying, counted from the first payment.
+$now = time();
+$timed = [
+    'first' => ['timestamp' => $now - 4000, 'value_paid' => '0.50000000', 'value_paid_fiat' => '50.00', 'pending' => 0],
+    'in-time' => ['timestamp' => $now - 1000, 'value_paid' => '0.10000000', 'value_paid_fiat' => '10.00', 'pending' => 1],
+    'late' => ['timestamp' => $now, 'value_paid' => '0.40000000', 'value_paid_fiat' => '40.00', 'pending' => 0],
+];
+check('time limit passed an hour after the first payment', $calc->timeLimitPassed($timed, 3600) === true);
+check('time limit not passed yet', $calc->timeLimitPassed($timed, 21600) === false);
+check('no limit never passes', $calc->timeLimitPassed($timed, 0) === false);
+check('an unpaid invoice has no limit', $calc->timeLimitPassed([], 3600) === false);
+check('late payment does not count, one confirmed late does', array_keys($calc->paymentsInTime($timed, 3600)) === ['first', 'in-time']);
+check('no limit counts every payment', count($calc->paymentsInTime($timed, 0)) === 3);
+check('time limit defaults to an hour', (new \CryptApiGateway\Config\Config([]))->paymentTimeLimit() === 3600);
+check('an empty time limit means the default', (new \CryptApiGateway\Config\Config(['paymentTimeLimit' => '']))->paymentTimeLimit() === 3600);
+check('0 means no time limit', (new \CryptApiGateway\Config\Config(['paymentTimeLimit' => '0']))->paymentTimeLimit() === 0);
+
 // Settlement: confirmed total covers the tolerance-adjusted target.
 $paidInFull = [
     'uuid-1' => ['timestamp' => 1, 'value_paid' => '0.99000000', 'value_paid_fiat' => '99.00', 'pending' => 0],
@@ -212,6 +232,8 @@ $tolerant = $calc->calc($paidInFull, $calc->toleranceAdjustedTotal('1.00000000',
 check('0% tolerance: 0.99 of 1.0 not settled', Money::compare($strict['remaining'], '0') > 0);
 check('1% tolerance: 0.99 of 1.0 settled', Money::compare($tolerant['remaining'], '0') <= 0);
 check('tolerance clamped to 10%', $calc->toleranceAdjustedTotal('1.00000000', 50) === '0.90000000');
+check('tolerance never rounds a tiny total to 0', $calc->toleranceAdjustedTotal('0.00000001', 5) === '0.00000001');
+check('tolerance rounds up', $calc->toleranceAdjustedTotal('0.00000019', 10) === '0.00000018');
 
 echo "\n== Money (crypto arithmetic) ==\n";
 check('format 2dp', Money::format('25', 2) === '25.00');
@@ -288,6 +310,10 @@ check('checkout stores a real quote', count($fakeRepo->created) === 1 && $fakeRe
 $fakeClient->valueCoin = '0.00130000';
 $service->refreshQuote($session, new PaymentCalculator());
 check('refresh stores a real quote', $fakeRepo->quotes === ['0.00130000']);
+
+echo "\n== Version ==\n";
+check('HttpClient::VERSION matches the VERSION file',
+    \CryptApiGateway\Api\HttpClient::VERSION === trim((string) file_get_contents(__DIR__ . '/../VERSION')));
 
 echo "\n---------------------------------------\n";
 echo "PASS: $pass   FAIL: $fail\n";

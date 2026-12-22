@@ -161,14 +161,21 @@ class PaymentSessionService
             $qrAmount = $minTx;
         }
 
-        $qr = $this->client->getQrCode(
-            (string) $session->coin,
-            (string) $session->address_in,
-            $qrAmount,
-            $this->config->qrCodeSize()
-        );
+        // Nothing left to pay at the new rate: keep the current QR code. The
+        // API refuses a value of 0 or less, and that error would keep the old
+        // quote, so the status page could never settle the invoice.
+        $qrCode = isset($session->qr_code_value) ? (string) $session->qr_code_value : '';
+        if (Money::compare($remainingPending, '0') > 0) {
+            $qr = $this->client->getQrCode(
+                (string) $session->coin,
+                (string) $session->address_in,
+                $qrAmount,
+                $this->config->qrCodeSize()
+            );
+            $qrCode = $qr['qr_code'];
+        }
 
-        $this->payments->updateQuote((int) $session->id, $cryptoTotal, $qr['qr_code']);
+        $this->payments->updateQuote((int) $session->id, $cryptoTotal, $qrCode);
 
         $this->logger->debug('Quote refreshed', [
             'invoice_id' => (int) $session->invoiceid,

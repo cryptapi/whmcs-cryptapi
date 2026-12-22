@@ -101,6 +101,26 @@ function cryptapi_config()
             'Description' => 'How often the FIAT-to-crypto conversion is re-quoted with real-time rates while'
                 . ' the customer has not paid yet. Keeping this at 5 minutes is recommended for volatile coins.',
         ],
+        'paymentTimeLimit' => [
+            'FriendlyName' => 'Time to Finish Paying',
+            'Type' => 'dropdown',
+            'Options' => [
+                '900' => '15 Minutes',
+                '1800' => '30 Minutes',
+                '2700' => '45 Minutes',
+                '3600' => '1 Hour',
+                '21600' => '6 Hours',
+                '43200' => '12 Hours',
+                '64800' => '18 Hours',
+                '86400' => '24 Hours',
+                '0' => 'No Limit',
+            ],
+            'Default' => '3600',
+            'Description' => 'How long a customer who paid a part has to pay the rest, counted from their'
+                . ' first payment. After that the price stops updating, and later payments are not credited:'
+                . ' the invoice waits for your review. With no limit, customers can wait for a better rate'
+                . ' before paying the rest, at your own risk.',
+        ],
         'qrCodeSize' => [
             'FriendlyName' => 'QR Code Size',
             'Type' => 'text',
@@ -408,7 +428,7 @@ function cryptapi_ui_coin_form(Config $config, $params)
     // to the gateway" behaviour) via form.submit(), which sends no button
     // value — pay.php requires it, so only a real click creates a session.
     return '<form action="' . cryptapi_ui_e($action) . '" method="post"'
-        . ' class="ca_coin_form ' . cryptapi_ui_e($config->colorScheme()) . '">'
+        . ' class="ca_payment-panel ca_coin_form ' . cryptapi_ui_e($config->colorScheme()) . '">'
         . '<input type="hidden" name="invoice_id" value="' . $invoiceId . '" />'
         . '<div class="ca_coin_prompt">Choose a cryptocurrency to pay with:</div>'
         . '<div class="ca_coin_grid">' . $options . '</div>'
@@ -454,7 +474,18 @@ function cryptapi_ui_payment_panel(Config $config, $params, $session)
         $remainingPending = $minTx;
     }
 
-    // Currency display decoration (e.g. "$" prefix).
+    $remainingFiat = Money::compare($calc['remaining_fiat'], '0') > 0 ? $calc['remaining_fiat'] : '0';
+
+    // How long the customer has to pay the rest, e.g. "1 hour" ('' = no limit).
+    $timeLimit = $config->paymentTimeLimit();
+    $timeLimitText = '';
+    if ($timeLimit > 0) {
+        $timeLimitText = $timeLimit % 3600 === 0
+            ? ($timeLimit / 3600) . ($timeLimit === 3600 ? ' hour' : ' hours')
+            : max(1, (int) round($timeLimit / 60)) . ' minutes';
+    }
+
+    // What goes on each side of a fiat amount (e.g. "$" and " USD").
     $prefix = '';
     $suffix = '';
     try {
@@ -465,7 +496,7 @@ function cryptapi_ui_payment_panel(Config $config, $params, $session)
         // Cosmetic only; fall back to the bare amount.
     }
 
-    // Only base coins render a scannable amount-embedding QR (mirrors the
+    // Only base coins get a QR code with the amount in it (mirrors the
     // official plugin's allowed list); tokens show the address QR only.
     $valueQrCoins = ['btc', 'eth', 'bch', 'ltc', 'miota'];
     $hasValueQr = in_array(strtolower((string) $session->coin), $valueQrCoins, true);
@@ -473,104 +504,120 @@ function cryptapi_ui_payment_panel(Config $config, $params, $session)
     $statusUrl = $systemUrl . '/modules/gateways/cryptapi/status.php?invoice_id=' . $invoiceId;
     $switchUrl = $systemUrl . '/viewinvoice.php?id=' . $invoiceId . '&cryptapiswitch=1';
     $counter = max(0, ((int) $session->last_price_update + $refreshInterval) - time());
-    $qrSizeCss = $config->qrCodeSize() + 20;
+    $qrSize = $config->qrCodeSize();
 
     $displayTotal = cryptapi_ui_trim_crypto($remainingPending);
-    $displayFiat = Money::format((string) $session->fiat_total);
-    $displayMin = cryptapi_ui_trim_crypto($minTx);
+    $displayFiat = $prefix . Money::format($remainingFiat) . $suffix;
+    $displayMin = cryptapi_ui_trim_crypto($minTx) . ' ' . $coin;
 
     ob_start();
     ?>
-<div class="ca_payment-panel <?php echo cryptapi_ui_e($scheme); ?>"
-     data-status-url="<?php echo cryptapi_ui_e($statusUrl); ?>"
-     data-counter="<?php echo (int) $counter; ?>"
-     data-refresh-enabled="<?php echo $refreshInterval > 0 ? '1' : '0'; ?>">
+<div id="ca_payment_section" class="ca_payment-panel <?php echo cryptapi_ui_e($scheme); ?>"
+     data-status-url="<?php echo cryptapi_ui_e($statusUrl); ?>">
     <div class="ca_payment_details">
+        <div class="ca_payment_notification ca_status_offline" role="status" style="display: none;">
+            We can't check your payment status right now. If you have already paid, your payment will still
+            be recorded. Keep this page open or refresh it in a moment.
+        </div>
         <div class="ca_payments_wrapper">
-            <div class="ca_qrcode_wrapper" style="width: <?php echo (int) $qrSizeCss; ?>px;">
-                <div class="inner-wrapper">
-                    <figure>
-                        <img class="ca_qrcode no_value"
-                             src="data:image/png;base64,<?php echo cryptapi_ui_e((string) $session->qr_code); ?>"
-                             alt="QR Code without amount"/>
-                        <?php if ($hasValueQr) { ?>
-                        <img class="ca_qrcode value" style="display:none;"
-                             src="data:image/png;base64,<?php echo cryptapi_ui_e((string) $session->qr_code_value); ?>"
-                             alt="QR Code with amount"/>
-                        <?php } ?>
-                        <div class="ca_qrcode_coin"><?php echo cryptapi_ui_e($coinLabel); ?></div>
-                    </figure>
-                    <?php if ($hasValueQr) { ?>
-                    <div class="ca_qrcode_buttons">
-                        <button type="button" class="ca_qrcode_btn no_value active" aria-label="Show QR Code without amount">ADDRESS</button>
-                        <button type="button" class="ca_qrcode_btn value" aria-label="Show QR Code with amount">WITH AMOUNT</button>
+            <p class="ca_payment_prompt" hidden>Please complete your payment using the details below.</p>
+            <div class="ca_payments_main">
+                <div class="ca_details_box">
+                    <div class="ca_details_heading">
+                        <h2 class="ca_coin_heading"><?php echo cryptapi_ui_e($coinLabel); ?></h2>
+                        <div class="ca_loader" aria-hidden="true"></div>
+                    </div>
+                    <div class="ca_details_text">
+                        <button type="button" class="ca_copy ca_details_copy" data-tocopy="<?php echo cryptapi_ui_e($displayTotal); ?>">
+                            <span><b class="ca_value"><?php echo cryptapi_ui_e($displayTotal); ?></b></span>
+                            <span class="ca_ticker"><b><?php echo cryptapi_ui_e($coin); ?></b></span>
+                            <span class="ca_copy_affordance" aria-hidden="true">
+                                <svg class="ca_icon_svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                    <g class="ca_copy_glyph">
+                                        <rect width="14" height="14" x="8" y="8" rx="2" ry="2"/>
+                                        <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>
+                                    </g>
+                                    <path class="ca_check_glyph" d="M4 12l5 5L20 6" pathLength="1" opacity="0"/>
+                                </svg>
+                            </span>
+                            <span class="ca_tooltip ca_copy_icon_tooltip tip">COPY</span>
+                            <span class="ca_tooltip ca_copy_icon_tooltip success" role="status" style="display: none">COPIED!</span>
+                        </button>
+                        <div class="ca_fiat_equiv">&#8776; <span class="ca_fiat_total"><?php echo cryptapi_ui_e($displayFiat); ?></span></div>
+                    </div>
+                    <div class="ca_payment_notification ca_notification_payment_received" style="display: none;">
+                        So far you sent <strong><span class="ca_notification_amount"></span></strong>. Please send a
+                        new payment to complete the invoice, as requested above<?php
+                        echo $timeLimitText !== '' ? ', within ' . cryptapi_ui_e($timeLimitText) . ' of your first payment' : ''; ?>.
+                    </div>
+                    <div class="ca_payment_notification ca_notification_remaining" style="display: none">
+                        <strong>Notice</strong>: For technical reasons, the minimum amount for each transaction is
+                        <?php echo cryptapi_ui_e($displayMin); ?>, so we adjusted the value by adding the remaining to it.
+                    </div>
+                    <div class="ca_address_section">
+                        <div class="ca_address_label">ADDRESS</div>
+                        <div class="ca_details_input">
+                            <span class="ca_address_value"><?php echo cryptapi_ui_e($address); ?></span>
+                            <button type="button" class="ca_copy ca_copy_icon" aria-label="COPY" data-tocopy="<?php echo cryptapi_ui_e($address); ?>">
+                                <svg class="ca_icon_svg" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                    <g class="ca_copy_glyph">
+                                        <rect width="14" height="14" x="8" y="8" rx="2" ry="2"/>
+                                        <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>
+                                    </g>
+                                    <path class="ca_check_glyph" d="M4 12l5 5L20 6" pathLength="1" opacity="0"/>
+                                </svg>
+                                <span class="ca_tooltip ca_copy_icon_tooltip tip">COPY</span>
+                                <span class="ca_tooltip ca_copy_icon_tooltip success" role="status" style="display: none">COPIED!</span>
+                            </button>
+                        </div>
+                    </div>
+                    <?php if ((float) $minTx > 0) { ?>
+                    <div class="ca_min_amount">
+                        Minimum amount per transaction: <strong><?php echo cryptapi_ui_e($displayMin); ?></strong>
                     </div>
                     <?php } ?>
+                    <?php if ($refreshInterval > 0) { ?>
+                    <div class="ca_time_refresh">
+                        The <?php echo cryptapi_ui_e($coin); ?> conversion rate will be adjusted in
+                        <span class="ca_time_seconds_count" data-soon="a moment"
+                              data-seconds="<?php echo (int) $counter; ?>"><?php echo cryptapi_ui_e(cryptapi_ui_timer($counter)); ?></span>
+                    </div>
+                    <?php } ?>
+                    <div class="ca_send_warning">
+                        Note: If using an exchange please add the exchange fee to the sent amount. Exchanges
+                        usually deduct the fee from the sent amount.
+                    </div>
                 </div>
-            </div>
-            <div class="ca_details_box">
-                <div class="ca_details_text">
-                    PLEASE SEND
-                    <button type="button" class="ca_copy ca_details_copy" data-tocopy="<?php echo cryptapi_ui_e($displayTotal); ?>">
-                        <span><b class="ca_value"><?php echo cryptapi_ui_e($displayTotal); ?></b></span>
-                        <span><b><?php echo cryptapi_ui_e($coin); ?></b></span>
-                        <span class="ca_tooltip ca_copy_icon_tooltip tip">COPY</span>
-                        <span class="ca_tooltip ca_copy_icon_tooltip success" style="display: none">COPIED!</span>
-                    </button>
-                    <strong>(<?php echo cryptapi_ui_e($prefix); ?><span class="ca_fiat_total"><?php echo cryptapi_ui_e($displayFiat); ?></span><?php echo cryptapi_ui_e($suffix); ?>)</strong>
+                <div class="ca_qr_column" style="--ca-qr-size: <?php echo (int) $qrSize; ?>px;">
+                    <div class="ca_qrcode_wrapper">
+                        <div class="inner-wrapper">
+                            <figure>
+                                <div class="ca_qrcode_frame">
+                                    <img class="ca_qrcode no_value"
+                                         src="data:image/png;base64,<?php echo cryptapi_ui_e((string) $session->qr_code); ?>"
+                                         alt="QR Code without amount"/>
+                                    <?php if ($hasValueQr) { ?>
+                                    <img class="ca_qrcode value" style="display:none;"
+                                         src="data:image/png;base64,<?php echo cryptapi_ui_e((string) $session->qr_code_value); ?>"
+                                         alt="QR Code with amount"/>
+                                    <?php } ?>
+                                </div>
+                            </figure>
+                            <div class="ca_qrcode_buttons">
+                                <button type="button" class="ca_qrcode_btn no_value active" aria-pressed="true"
+                                        aria-label="Show QR Code without amount">ADDRESS</button>
+                                <?php if ($hasValueQr) { ?>
+                                <button type="button" class="ca_qrcode_btn value" aria-pressed="false"
+                                        aria-label="Show QR Code with amount">WITH AMOUNT</button>
+                                <?php } ?>
+                            </div>
+                        </div>
+                    </div>
                 </div>
-                <div class="ca_payment_notification ca_notification_payment_received" style="display: none;">
-                    So far you sent <strong><span class="ca_notification_ammount"></span></strong>. Please send a
-                    new payment to complete the invoice, as requested above.
-                </div>
-                <div class="ca_payment_notification ca_notification_remaining" style="display: none">
-                    <strong>Notice</strong>: For technical reasons, the minimum amount for each transaction is
-                    <?php echo cryptapi_ui_e($displayMin . ' ' . $coin); ?>, so we adjusted the value by adding
-                    the remaining to it.
-                </div>
-                <?php if ($refreshInterval > 0) { ?>
-                <div class="ca_time_refresh">
-                    The <?php echo cryptapi_ui_e($coin); ?> conversion rate will be adjusted in
-                    <span class="ca_time_seconds_count" data-soon="a moment"
-                          data-seconds="<?php echo (int) $counter; ?>"><?php echo cryptapi_ui_e(cryptapi_ui_timer($counter)); ?></span>
-                </div>
-                <?php } ?>
-                <div class="ca_send_warning">
-                    Note: If using an exchange please add the exchange fee to the sent amount. Exchanges
-                    usually deduct the fee from the sent amount.
-                </div>
-                <div class="ca_details_input">
-                    <span><?php echo cryptapi_ui_e($address); ?></span>
-                    <button type="button" class="ca_copy ca_copy_icon" data-tocopy="<?php echo cryptapi_ui_e($address); ?>">
-                        <span class="ca_tooltip ca_copy_icon_tooltip tip">COPY</span>
-                        <span class="ca_tooltip ca_copy_icon_tooltip success" style="display: none">COPIED!</span>
-                    </button>
-                    <div class="ca_loader"></div>
-                </div>
-                <?php if ((float) $minTx > 0) { ?>
-                <div class="ca_min_amount">
-                    Minimum amount per transaction:
-                    <strong><?php echo cryptapi_ui_e($displayMin . ' ' . $coin); ?></strong>
-                </div>
-                <?php } ?>
-            </div>
-            <div class="ca_buttons_container">
-                <a class="ca_show_qr active" href="#" aria-label="Show or hide the QR code">
-                    <span class="ca_show_qr_open">Open QR CODE</span>
-                    <span class="ca_show_qr_close active">Close QR CODE</span>
-                </a>
             </div>
             <?php if (empty($history)) { ?>
             <div class="ca_switch_coin">
                 <a href="<?php echo cryptapi_ui_e($switchUrl); ?>">Pay with a different cryptocurrency</a>
-            </div>
-            <?php } ?>
-            <?php if ($config->showBranding()) { ?>
-            <div class="ca_branding">
-                <a href="https://cryptapi.io/" target="_blank" rel="noopener">
-                    <span>Powered by</span>
-                    <img width="94" src="<?php echo cryptapi_ui_e($systemUrl . '/modules/gateways/cryptapi/static/files/200_logo_ca.png'); ?>" alt="CryptAPI Logo"/>
-                </a>
             </div>
             <?php } ?>
         </div>
@@ -590,6 +637,15 @@ function cryptapi_ui_payment_panel(Config $config, $params, $session)
             </div>
             <h2>Your payment has been confirmed!</h2>
         </div>
+        <div class="ca_payment_cancelled" style="display: none;">
+            <div class="ca_payment_cancelled_icon">
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+                    <path fill="#c62828"
+                          d="M504 256c0 136.997-111.043 248-248 248S8 392.997 8 256C8 119.083 119.043 8 256 8s248 111.083 248 248zm-248 50c-25.405 0-46 20.595-46 46s20.595 46 46 46 46-20.595 46-46-20.595-46-46-46zm-43.673-165.346l7.418 136c.347 6.364 5.609 11.346 11.982 11.346h48.546c6.373 0 11.635-4.982 11.982-11.346l7.418-136c.375-6.874-5.098-12.654-11.982-12.654h-63.383c-6.884 0-12.356 5.78-11.981 12.654z"></path>
+                </svg>
+            </div>
+            <h2>This invoice has been cancelled. Please don't send any payment to the address.</h2>
+        </div>
         <div class="ca_history" style="display: none;">
             <table class="ca_history_fill">
                 <tr class="ca_history_header">
@@ -601,27 +657,36 @@ function cryptapi_ui_payment_panel(Config $config, $params, $session)
         </div>
         <div class="ca_progress">
             <div class="ca_progress_icon waiting_payment done">
-                <svg width="60" height="60" viewBox="0 0 50 50" fill="none" xmlns="http://www.w3.org/2000/svg">
-                    <path d="M49.2188 25C49.2188 38.3789 38.3789 49.2188 25 49.2188C11.6211 49.2188 0.78125 38.3789 0.78125 25C0.78125 11.6211 11.6211 0.78125 25 0.78125C38.3789 0.78125 49.2188 11.6211 49.2188 25ZM35.1953 22.1777L28.125 29.5508V11.7188C28.125 10.4199 27.0801 9.375 25.7812 9.375H24.2188C22.9199 9.375 21.875 10.4199 21.875 11.7188V29.5508L14.8047 22.1777C13.8965 21.2305 12.3828 21.2109 11.4551 22.1387L10.3906 23.2129C9.47266 24.1309 9.47266 25.6152 10.3906 26.5234L23.3398 39.4824C24.2578 40.4004 25.7422 40.4004 26.6504 39.4824L39.6094 26.5234C40.5273 25.6055 40.5273 24.1211 39.6094 23.2129L38.5449 22.1387C37.6172 21.2109 36.1035 21.2305 35.1953 22.1777V22.1777Z"
-                          fill="#0B4B70"/>
+                <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="9"/>
+                    <path d="M12 7v5l3 2"/>
                 </svg>
                 <p>Waiting for payment</p>
             </div>
             <div class="ca_progress_icon waiting_network">
-                <svg width="60" height="60" viewBox="0 0 50 50" fill="none" xmlns="http://www.w3.org/2000/svg">
-                    <path d="M46.875 15.625H3.125C1.39912 15.625 0 14.2259 0 12.5V6.25C0 4.52412 1.39912 3.125 3.125 3.125H46.875C48.6009 3.125 50 4.52412 50 6.25V12.5C50 14.2259 48.6009 15.625 46.875 15.625ZM42.1875 7.03125C40.8931 7.03125 39.8438 8.08057 39.8438 9.375C39.8438 10.6694 40.8931 11.7188 42.1875 11.7188C43.4819 11.7188 44.5312 10.6694 44.5312 9.375C44.5312 8.08057 43.4819 7.03125 42.1875 7.03125ZM35.9375 7.03125C34.6431 7.03125 33.5938 8.08057 33.5938 9.375C33.5938 10.6694 34.6431 11.7188 35.9375 11.7188C37.2319 11.7188 38.2812 10.6694 38.2812 9.375C38.2812 8.08057 37.2319 7.03125 35.9375 7.03125ZM46.875 31.25H3.125C1.39912 31.25 0 29.8509 0 28.125V21.875C0 20.1491 1.39912 18.75 3.125 18.75H46.875C48.6009 18.75 50 20.1491 50 21.875V28.125C50 29.8509 48.6009 31.25 46.875 31.25ZM42.1875 22.6562C40.8931 22.6562 39.8438 23.7056 39.8438 25C39.8438 26.2944 40.8931 27.3438 42.1875 27.3438C43.4819 27.3438 44.5312 26.2944 44.5312 25C44.5312 23.7056 43.4819 22.6562 42.1875 22.6562ZM35.9375 22.6562C34.6431 22.6562 33.5938 23.7056 33.5938 25C33.5938 26.2944 34.6431 27.3438 35.9375 27.3438C37.2319 27.3438 38.2812 26.2944 38.2812 25C38.2812 23.7056 37.2319 22.6562 35.9375 22.6562ZM46.875 46.875H3.125C1.39912 46.875 0 45.4759 0 43.75V37.5C0 35.7741 1.39912 34.375 3.125 34.375H46.875C48.6009 34.375 50 35.7741 50 37.5V43.75C50 45.4759 48.6009 46.875 46.875 46.875ZM42.1875 38.2812C40.8931 38.2812 39.8438 39.3306 39.8438 40.625C39.8438 41.9194 40.8931 42.9688 42.1875 42.9688C43.4819 42.9688 44.5312 41.9194 44.5312 40.625C44.5312 39.3306 43.4819 38.2812 42.1875 38.2812ZM35.9375 38.2812C34.6431 38.2812 33.5938 39.3306 33.5938 40.625C33.5938 41.9194 34.6431 42.9688 35.9375 42.9688C37.2319 42.9688 38.2812 41.9194 38.2812 40.625C38.2812 39.3306 37.2319 38.2812 35.9375 38.2812Z"
-                          fill="#0B4B70"/>
+                <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="5" r="2.5"/>
+                    <circle cx="5.5" cy="18" r="2.5"/>
+                    <circle cx="18.5" cy="18" r="2.5"/>
+                    <path d="M10.9 7.2 6.6 15.8M13.1 7.2l4.3 8.6M8 18h8"/>
                 </svg>
                 <p>Waiting for network confirmation</p>
             </div>
             <div class="ca_progress_icon payment_done">
-                <svg width="60" height="60" viewBox="0 0 50 50" fill="none" xmlns="http://www.w3.org/2000/svg">
-                    <path d="M45.0391 12.5H7.8125C6.94922 12.5 6.25 11.8008 6.25 10.9375C6.25 10.0742 6.94922 9.375 7.8125 9.375H45.3125C46.1758 9.375 46.875 8.67578 46.875 7.8125C46.875 5.22363 44.7764 3.125 42.1875 3.125H6.25C2.79785 3.125 0 5.92285 0 9.375V40.625C0 44.0771 2.79785 46.875 6.25 46.875H45.0391C47.7754 46.875 50 44.7725 50 42.1875V17.1875C50 14.6025 47.7754 12.5 45.0391 12.5ZM40.625 32.8125C38.8994 32.8125 37.5 31.4131 37.5 29.6875C37.5 27.9619 38.8994 26.5625 40.625 26.5625C42.3506 26.5625 43.75 27.9619 43.75 29.6875C43.75 31.4131 42.3506 32.8125 40.625 32.8125Z"
-                          fill="#0B4B70"/>
+                <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M5 12.5 9.5 17 19 7.5"/>
                 </svg>
                 <p>Payment confirmed</p>
             </div>
         </div>
+        <?php if ($config->showBranding()) { ?>
+        <div class="ca_branding">
+            <a href="https://cryptapi.io/" target="_blank" rel="noopener">
+                <span>Powered by</span>
+                <img width="94" src="<?php echo cryptapi_ui_e($systemUrl . '/modules/gateways/cryptapi/static/files/200_logo_ca.png'); ?>" alt="CryptAPI"/>
+            </a>
+        </div>
+        <?php } ?>
     </div>
 </div>
     <?php

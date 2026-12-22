@@ -80,10 +80,16 @@ class AddressCallback
             return '0';
         }
 
-        $decoded = json_decode($raw, true);
-        if (!is_array($decoded)) {
-            // Some transports deliver the JSON with escaped quotes.
-            $decoded = json_decode(stripcslashes($raw), true);
+        // WHMCS turns quotes in request values into HTML entities ("&quot;"),
+        // and some transports escape them with backslashes. Undo either.
+        $decoded = null;
+        foreach ([$raw, html_entity_decode($raw, ENT_QUOTES, 'UTF-8')] as $candidate) {
+            foreach ([$candidate, stripcslashes($candidate)] as $json) {
+                $decoded = json_decode($json, true);
+                if (is_array($decoded)) {
+                    break 2;
+                }
+            }
         }
         if (!is_array($decoded)) {
             return '0';
